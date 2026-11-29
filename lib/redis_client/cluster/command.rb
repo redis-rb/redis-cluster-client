@@ -96,23 +96,29 @@ class RedisClient
         private
 
         def parse_command_reply(rows)
+          specs = {}
           rows&.each_with_object({}) do |row, acc|
             next if row.first.nil?
 
-            acc[row.first] = build_spec(row)
+            acc[row.first] = build_spec(row, specs)
           end.freeze || EMPTY_HASH
         end
 
-        def build_spec(row)
-          ::RedisClient::Cluster::Command::Spec.new(
+        # Most commands share the same spec, so the identical ones are deduplicated to keep the table small.
+        # A spec with subcommands is left as it is because it is rarely identical to another.
+        def build_spec(row, specs)
+          spec = ::RedisClient::Cluster::Command::Spec.new(
             parse_first_key_position(row),                         # first_key_position
             row[5],                                                # key_step
             parse_writability(row),                                # write?
             row[2].include?('readonly'),                           # readonly?
             parse_policy_tip(row[7], REQUEST_POLICY_PREFIX),       # request_policy
             parse_policy_tip(row[7], RESPONSE_POLICY_PREFIX),      # response_policy
-            parse_subcommands(row[9])                              # subcommands
+            parse_subcommands(row[9], specs)                       # subcommands
           ).freeze
+          return spec unless spec.subcommands.nil?
+
+          specs[spec] ||= spec
         end
 
         # The redis 6.2 or earlier doesn't include the information of the subcommands in the reply.
@@ -142,7 +148,7 @@ class RedisClient
 
         # The information of the subcommands is available in the redis 7.0 or later.
         # A container command such as XINFO reports its key positions per subcommand.
-        def parse_subcommands(rows)
+        def parse_subcommands(rows, specs)
           return if rows.nil? || rows.empty?
 
           rows.each_with_object({}) do |row, acc|
@@ -151,7 +157,7 @@ class RedisClient
 
             # The server replies with a full name of the subcommand such as `xinfo|stream`.
             i = name.index(SUBCOMMAND_DELIMITER)
-            acc[i.nil? ? name : name[i + 1, name.size]] = build_spec(row)
+            acc[i.nil? ? name : name[i + 1, name.size]] = build_spec(row, specs)
           end.freeze
         end
       end
