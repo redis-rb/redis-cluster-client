@@ -18,6 +18,7 @@ class RedisClient
 
       # @see https://redis.io/docs/latest/commands/command/ The reply of the COMMAND command
       # @see https://redis.io/docs/latest/develop/reference/command-tips/ Command tips
+      # It takes positional arguments because `keyword_init: true` allocates a transient hash for each instance.
       Spec = Struct.new(
         'RedisCommandSpec',
         :first_key_position,
@@ -26,8 +27,7 @@ class RedisClient
         :readonly?,
         :request_policy,
         :response_policy,
-        :subcommands,
-        keyword_init: true
+        :subcommands
       ) do
         def extract_first_key(command)
           i = first_key_position.to_i
@@ -105,13 +105,13 @@ class RedisClient
 
         def build_spec(row)
           ::RedisClient::Cluster::Command::Spec.new(
-            first_key_position: parse_first_key_position(row),
-            key_step: row[5],
-            write?: parse_writability(row),
-            readonly?: row[2].include?('readonly'),
-            request_policy: parse_policy_tip(row[7], REQUEST_POLICY_PREFIX),
-            response_policy: parse_policy_tip(row[7], RESPONSE_POLICY_PREFIX),
-            subcommands: parse_subcommands(row[9])
+            parse_first_key_position(row),                         # first_key_position
+            row[5],                                                # key_step
+            parse_writability(row),                                # write?
+            row[2].include?('readonly'),                           # readonly?
+            parse_policy_tip(row[7], REQUEST_POLICY_PREFIX),       # request_policy
+            parse_policy_tip(row[7], RESPONSE_POLICY_PREFIX),      # response_policy
+            parse_subcommands(row[9])                              # subcommands
           ).freeze
         end
 
