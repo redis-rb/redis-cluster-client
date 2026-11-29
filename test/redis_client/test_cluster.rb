@@ -1023,6 +1023,11 @@ class RedisClient
         end
       end
 
+      def test_dedicated_multiple_keys_command_with_odd_number_of_mset_arguments
+        assert_raises(::RedisClient::CommandError) { @client.call('MSET', 'key1', 'val1', 'key2') }
+        assert_equal([nil, nil], @client.call('MGET', 'key1', 'key2'))
+      end
+
       def test_dedicated_commands
         10.times { |i| @client.call('SET', "key#{i}", i) }
         wait_for_replication

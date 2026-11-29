@@ -7,6 +7,7 @@ require 'redis_client/cluster/errors'
 require 'redis_client/cluster/key_slot_converter'
 require 'redis_client/cluster/node'
 require 'redis_client/cluster/node_key'
+require 'redis_client/cluster/noop_command_builder'
 require 'redis_client/cluster/transaction'
 require 'redis_client/cluster/optimistic_locking'
 require 'redis_client/cluster/pipeline'
@@ -484,27 +485,34 @@ class RedisClient
           raise NotImplementedError, cmd
         end
 
-        return assign_node_and_send_command(method, command, args, &block) if command.size <= keys_step + 1 || ::RedisClient::Cluster::KeySlotConverter.hash_tag_included?(command[1])
+        if command.size <= keys_step + 1 ||
+           (command.size - 1) % keys_step != 0 ||
+           ::RedisClient::Cluster::KeySlotConverter.hash_tag_included?(command[1])
+          # An odd number of MSET arguments goes as is, so the server rejects it before any key is written.
+          return assign_node_and_send_command(method, command, args, &block)
+        end
 
+        # The command has already been built, so the pipeline must not build it again.
+        # The pipeline keeps each command array as is, so each one must be a new array.
         pipeline = ::RedisClient::Cluster::Pipeline.new(
           self,
-          @command_builder,
+          ::RedisClient::Cluster::NoopCommandBuilder,
           @concurrent_worker,
           exception: true,
           seed: Random.new_seed
         )
 
-        single_command = Array.new(keys_step + 1)
-        single_command[0] = single_key_cmd
+        i = 1
+        size = command.size
         if keys_step == 1
-          command[1..].each do |key|
-            single_command[1] = key
-            pipeline.call_v(single_command)
+          while i < size
+            pipeline.call_v([single_key_cmd, command[i]])
+            i += 1
           end
         else
-          command[1..].each_slice(keys_step) do |v|
-            keys_step.times { |i| single_command[i + 1] = v[i] }
-            pipeline.call_v(single_command)
+          while i < size
+            pipeline.call_v([single_key_cmd, command[i], command[i + 1]])
+            i += 2
           end
         end
 
