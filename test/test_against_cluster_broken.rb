@@ -28,7 +28,7 @@ class TestAgainstClusterBroken < TestingWrapper
   def teardown
     @logger.info('teardown: test')
     revive_dead_nodes
-    @clients.each(&:close)
+    @clients&.each(&:close)
     @controller&.close
   end
 
@@ -102,14 +102,17 @@ class TestAgainstClusterBroken < TestingWrapper
 
   def prepare_test_data
     client = build_client(custom: nil, middlewares: nil)
-    client.call('FLUSHDB')
+    # The previous test case may have just revived a node, so the cluster can still be settling here.
+    retryable { client.call('FLUSHDB') }
 
     SLICED_NUMBERS.each do |numbers|
-      client.pipelined do |pi|
-        numbers.each do |i|
-          pi.call('SET', "single:#{i}", i)
-          pi.call('SET', "pipeline:#{i}", i)
-          pi.call('SET', "{group#{i / HASH_TAG_GRAIN}}:transaction:#{i}", i)
+      retryable do
+        client.pipelined do |pi|
+          numbers.each do |i|
+            pi.call('SET', "single:#{i}", i)
+            pi.call('SET', "pipeline:#{i}", i)
+            pi.call('SET', "{group#{i / HASH_TAG_GRAIN}}:transaction:#{i}", i)
+          end
         end
       end
     end
